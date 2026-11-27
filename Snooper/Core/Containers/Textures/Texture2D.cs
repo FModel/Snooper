@@ -24,6 +24,7 @@ public class Texture2D(int width, int height,
     private bool _terrain;
     private (TextureMinFilter Min, TextureMagFilter Mag, TextureWrapMode WrapS, TextureWrapMode WrapT) _sampling;
     private byte[][]? _levels;
+    private bool _singleMip;
 
     private static readonly ConcurrentDictionary<EPixelFormat, byte> _decodedFormats = new();
 
@@ -55,9 +56,10 @@ public class Texture2D(int width, int height,
         base.Generate();
         if (_unsupported) return;
 
-        Prepare(); // does nothing when a worker already did, or when there is no asset behind this texture
+        if (_levels is null && (_owner is not null || _reload is not null))
+            Prepare(); // does nothing when a worker already did, or when there is no asset behind this texture
         if (_levels is null) return;
-        Reset(Width, Height, _levels, !_terrain && FormatInfo is not CompressedTextureFormatInfo); // no mips for a compressed texture cooked without them, the gpu decompresses and re-compresses every level on the cpu, it's laggy
+        Reset(Width, Height, _levels, !_singleMip && !_terrain && FormatInfo is not CompressedTextureFormatInfo); // no mips for a compressed texture cooked without them, the gpu decompresses and re-compresses every level on the cpu, it's laggy
         _levels = null;
 
         if (!_terrain) Swizzle();
@@ -77,9 +79,12 @@ public class Texture2D(int width, int height,
         SetSampling(nearestNeighbor ? TextureMinFilter.Nearest : TextureMinFilter.Linear, nearestNeighbor ? TextureMagFilter.Nearest : TextureMagFilter.Linear, TextureWrapMode.ClampToEdge);
     }
 
-    public override void Prepare()
+    public override void Prepare() => Prepare(Bridge.Options);
+
+    public void Prepare(SnooperOptions options)
     {
         if (_unsupported || _levels is not null || (_owner is null && _reload is null)) return;
+        _singleMip = options.SingleTextureMip;
 
         var owner = _owner ?? _reload?.Invoke();
         if (owner is null)
@@ -87,7 +92,7 @@ public class Texture2D(int width, int height,
 
         _terrain = owner.LODGroup is TextureGroup.TEXTUREGROUP_Terrain_Heightmap or TextureGroup.TEXTUREGROUP_Terrain_Weightmap;
 
-        (_sampling.Min, _sampling.Mag) = _terrain ? (TextureMinFilter.Linear, TextureMagFilter.Linear)
+        (_sampling.Min, _sampling.Mag) = _terrain || _singleMip ? (TextureMinFilter.Linear, TextureMagFilter.Linear)
             : owner.RenderNearestNeighbor ? (TextureMinFilter.NearestMipmapLinear, TextureMagFilter.Nearest)
             : owner.Filter == TextureFilter.TF_Bilinear ? (TextureMinFilter.LinearMipmapNearest, TextureMagFilter.Linear)
             : (TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
@@ -100,14 +105,14 @@ public class Texture2D(int width, int height,
             _ => TextureWrapMode.Repeat
         };
 
-        var maxSize = Bridge.Options.MaxTextureMipSize;
+        var maxSize = options.MaxTextureMipSize;
         if (owner.PlatformData is { FirstMipToSerialize: >= 0, VTData: { } vt } && vt.IsInitialized())
         {
             var mipIndex = owner.GetMipIndexByMaxSize(maxSize);
             if (mipIndex < 0)
                 throw new InvalidOperationException("No suitable mip found for the given max texture size.");
 
-            var textureData = owner.DecodeMip(mipIndex, Bridge.Options.ToExportOptions());
+            var textureData = owner.DecodeMip(mipIndex, options.ToExportOptions());
             if (textureData is null)
                 throw new InvalidOperationException("Virtual texture could not be decoded.");
 
@@ -137,7 +142,7 @@ public class Texture2D(int width, int height,
             Width = mips[first].SizeX;
             Height = mips[first].SizeY;
 
-            for (var i = first + 1; i < mips.Length && !_terrain; i++)
+            for (var i = first + 1; i < mips.Length && !_terrain && !_singleMip; i++)
             {
                 if (mips[i].SizeX != Math.Max(1, Width >> levels.Count) || mips[i].SizeY != Math.Max(1, Height >> levels.Count)) break; // stops before GL complains about non-power-of-two mip sizes
                 if (Read(i) is not { } data) break;

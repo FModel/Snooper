@@ -40,6 +40,12 @@ public readonly struct Vertex(Vector3 position, Vector4 normal, Vector3 tangent,
     public readonly uint TangentPacked = PackRgb10A2Snorm(tangent, texLayer);
     public readonly uint TexCoordPacked = PackHalf2(texCoord.X, texCoord.Y);
 
+    public static Vertex From<T>(in T vertex, uint texLayer = 0) where T : struct, IMeshVertex
+        => new(new Vector3(vertex.Position.X, vertex.Position.Z, vertex.Position.Y) * Settings.GlobalScale,
+            new Vector4(vertex.Normal.X, vertex.Normal.Z, vertex.Normal.Y, -vertex.Normal.W),
+            new Vector3(vertex.Tangent.X, vertex.Tangent.Z, vertex.Tangent.Y),
+            new Vector2(vertex.Uv.U, vertex.Uv.V), texLayer);
+
     private static uint PackHalf2(float x, float y)
     {
         uint hx = BitConverter.HalfToUInt16Bits((Half)x);
@@ -223,14 +229,8 @@ public abstract class MeshComponent : PrimitiveComponent<Vertex, PerInstanceData
             Vertices = new Vertex[vertices.Length];
             for (var i = 0; i < Vertices.Length; i++)
             {
-                var vertex = vertices[i];
-                var position = new Vector3(vertex.Position.X, vertex.Position.Z, vertex.Position.Y) * Settings.GlobalScale;
-                var normal = new Vector4(vertex.Normal.X, vertex.Normal.Z, vertex.Normal.Y, -vertex.Normal.W);
-                var tangent = new Vector3(vertex.Tangent.X, vertex.Tangent.Z, vertex.Tangent.Y);
-                var texCoord = new Vector2(vertex.Uv.U, vertex.Uv.V);
                 var texLayer = extraUvs != null ? (uint)Math.Floor(extraUvs[i].U) : 0u;
-
-                Vertices[i] = new Vertex(position, normal, tangent, texCoord, texLayer);
+                Vertices[i] = Vertex.From(vertices[i], texLayer);
             }
 
             Indices = indices;
@@ -254,13 +254,8 @@ public abstract class MeshComponent : PrimitiveComponent<Vertex, PerInstanceData
             for (var i = 0; i < Vertices.Length; i++)
             {
                 var vertex = vertices[i];
-                var position = new Vector3(vertex.Position.X, vertex.Position.Z, vertex.Position.Y) * Settings.GlobalScale;
-                var normal = new Vector4(vertex.Normal.X, vertex.Normal.Z, vertex.Normal.Y, -vertex.Normal.W);
-                var tangent = new Vector3(vertex.Tangent.X, vertex.Tangent.Z, vertex.Tangent.Y);
-                var texCoord = new Vector2(vertex.Uv.U, vertex.Uv.V);
                 var texLayer = extraUvs != null ? (uint)Math.Floor(extraUvs[i].U) : 0u;
-
-                Vertices[i] = new Vertex(position, normal, tangent, texCoord, texLayer);
+                Vertices[i] = Vertex.From(vertex, texLayer);
 
                 byte count = 0;
                 foreach (var influence in vertex.Influences)
