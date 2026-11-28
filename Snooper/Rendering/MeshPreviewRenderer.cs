@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.GameTypes.Nascar.Assets.Exports;
@@ -12,6 +13,7 @@ using CUE4Parse.UE4.Assets.Exports.Houdini;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Dto;
@@ -153,6 +155,7 @@ public sealed class MeshPreviewRenderer : IDisposable
     private sealed class RenderContext : IDisposable
     {
         private const int ShadowSize = MaxPreviewSize / 2;
+        private const int PreferredLodIndex = 1;
         private const int MeshPass = 0;
         private const int FloorPass = 1;
         private const int ShadowPass = 2;
@@ -240,56 +243,65 @@ public sealed class MeshPreviewRenderer : IDisposable
             var options = materials.Options;
             // Nanite meshes are not supported for preview rendering, this can be changed in the future but Nanite needs to be optimized first
             // Should be noted we still would prefer normal LODs, this only matters for meshes that don't have any normal LODs
-            using ObjectDto? mesh = asset switch
+            return asset switch
             {
-                USkinnedAsset { LODModels: { } lods } skinned when lods.Any(lod => !lod.SkipLod) => new SkeletalMeshDto(skinned, options),
-                UStaticMesh { RenderData.LODs: { } lods } staticMesh when lods.Any(lod => !lod.SkipLod) => new StaticMeshDto(staticMesh, options),
-                UGeometryCollection collection when collection.RenderData?.bHasMeshData != false => new StaticMeshDto(collection, options),
-                UHoudiniStaticMesh houdini => new StaticMeshDto(houdini, options),
-                UIRMesh { PartsBuffers.Length: > 0 } irMesh => new StaticMeshDto(irMesh, 0, options),
+                USkinnedAsset skinned => RenderMesh(new MeshPreviewDto(skinned, PreferredLodIndex, options), materials),
+                UStaticMesh staticMesh => RenderMesh(new MeshPreviewDto(staticMesh, PreferredLodIndex, options), materials),
+                UGeometryCollection collection when collection.RenderData?.bHasMeshData != false => RenderMesh(new StaticMeshDto(collection, options), materials),
+                UHoudiniStaticMesh houdini => RenderMesh(new StaticMeshDto(houdini, options), materials),
+                UIRMesh { PartsBuffers.Length: > 0 } irMesh => RenderMesh(new StaticMeshDto(irMesh, 0, options), materials),
                 // UGroomAsset groom => new GroomDto(groom, CancellationToken.None), // TODO: Add when Grooms are supported, they should use hair card LOD for preview by the way (usually second and third LOD)
-                _ => null
-            };
-
-            return mesh switch
-            {
-                SkeletalMeshDto skinned => RenderMesh(skinned, materials),
-                StaticMeshDto staticMesh => RenderMesh(staticMesh, materials),
                 _ => null
             };
         }
 
-        private byte[]? RenderMesh<TVertex>(MeshDto<TVertex> mesh, Materials materials) where TVertex : struct, IMeshVertex
+        private byte[]? RenderMesh(StaticMeshDto dto, Materials materials)
         {
-            if (mesh.LODs.FirstOrDefault() is not { IsNanite: false, Vertices.Length: > 0, Indices.Length: >= 3 } lod)
+            using var mesh = dto;
+            return mesh.LODs.FirstOrDefault() is { } lod ? RenderMesh(new MeshPreviewDto(lod), materials) : null;
+        }
+
+        private byte[]? RenderMesh(MeshPreviewDto mesh, Materials materials)
+        {
+            if (mesh.Vertices.Length == 0 || mesh.Indices.Length < 3 || mesh.Sections.Length == 0)
                 return null;
 
-            var bounds = lod.CalculateLodBounds();
-            var center = bounds.GetCenter();
-            var extent = bounds.GetExtent();
-            var halfSize = new Vector3(extent.X, extent.Z, extent.Y) * Settings.GlobalScale;
-            if (!SetFraming(new Vector3(center.X, center.Z, center.Y) * Settings.GlobalScale, halfSize))
-                return null;
-
-            var vertexCount = lod.Vertices.Length;
-            var vertices = ArrayPool<Vertex>.Shared.Rent(vertexCount);
+            var vertexCount = mesh.Vertices.Length;
+            var vertices = ArrayPool<PreviewVertex>.Shared.Rent(vertexCount);
             try
             {
+                var bounds = new FBox();
                 for (var i = 0; i < vertexCount; i++)
-                    vertices[i] = Vertex.From(lod.Vertices[i]);
+                {
+                    ref readonly var vertex = ref mesh.Vertices[i];
+                    var position = vertex.Position;
+                    var normal = vertex.Normal;
+                    var uv = vertex.Uv;
+                    bounds += position;
+                    vertices[i] = new PreviewVertex(
+                        new Vector3(position.X, position.Z, position.Y) * Settings.GlobalScale,
+                        new Vector3(normal.X, normal.Z, normal.Y),
+                        new Vector2(uv.U, uv.V));
+                }
 
-                GL.NamedBufferData(_meshBuffer, vertexCount * Unsafe.SizeOf<Vertex>(), vertices, BufferUsageHint.StreamDraw);
+                var center = bounds.GetCenter();
+                var extent = bounds.GetExtent();
+                var halfSize = new Vector3(extent.X, extent.Z, extent.Y) * Settings.GlobalScale;
+                if (!SetFraming(new Vector3(center.X, center.Z, center.Y) * Settings.GlobalScale, halfSize))
+                    return null;
+
+                GL.NamedBufferData(_meshBuffer, vertexCount * Unsafe.SizeOf<PreviewVertex>(), vertices, BufferUsageHint.StreamDraw);
             }
             finally
             {
-                ArrayPool<Vertex>.Shared.Return(vertices);
+                ArrayPool<PreviewVertex>.Shared.Return(vertices);
             }
 
-            GL.NamedBufferData(_indexBuffer, lod.Indices.Length * sizeof(uint), lod.Indices, BufferUsageHint.StreamDraw);
+            GL.NamedBufferData(_indexBuffer, mesh.Indices.Length * sizeof(uint), mesh.Indices, BufferUsageHint.StreamDraw);
             BeginShadowPass(_vao);
-            DrawSections(mesh, lod, null);
+            DrawSections(mesh, null);
             BeginMeshPass();
-            DrawSections(mesh, lod, materials);
+            DrawSections(mesh, materials);
             return ReadPreview();
         }
 
@@ -315,18 +327,18 @@ public sealed class MeshPreviewRenderer : IDisposable
             var sphere = new Sphere(sectors, stacks);
             var positions = sphere.Vertices!;
             var indices = sphere.Indices!;
-            var vertices = new Vertex[positions.Length];
+            var vertices = new PreviewVertex[positions.Length];
             for (var i = 0; i < vertices.Length; i++)
             {
                 var position = new Vector3(positions[i].X, positions[i].Z, positions[i].Y);
                 var uv = new Vector2((float) (i % stride) / sectors, (float) (i / stride) / stacks);
-                vertices[i] = new Vertex(position, new Vector4(position, 1), Vector3.Zero, uv, 0);
+                vertices[i] = new PreviewVertex(position, position, uv);
             }
 
             _sphereVao.Generate();
             GL.CreateBuffers(1, out _sphereBuffer);
             GL.CreateBuffers(1, out _sphereIndexBuffer);
-            GL.NamedBufferData(_sphereBuffer, vertices.Length * Unsafe.SizeOf<Vertex>(), vertices, BufferUsageHint.StaticDraw);
+            GL.NamedBufferData(_sphereBuffer, vertices.Length * Unsafe.SizeOf<PreviewVertex>(), vertices, BufferUsageHint.StaticDraw);
             GL.NamedBufferData(_sphereIndexBuffer, indices.Length * sizeof(uint), indices, BufferUsageHint.StaticDraw);
             SetVertexLayout(_sphereVao, _sphereBuffer, _sphereIndexBuffer);
             _sphereIndexCount = indices.Length;
@@ -334,10 +346,10 @@ public sealed class MeshPreviewRenderer : IDisposable
 
         private static void SetVertexLayout(VertexArray vao, int vertexBuffer, int indexBuffer)
         {
-            new VertexArrayLayout(vao, (uint) vertexBuffer, Unsafe.SizeOf<Vertex>())
+            new VertexArrayLayout(vao, (uint) vertexBuffer, Unsafe.SizeOf<PreviewVertex>())
                 .Integer(0, 2)
                 .Float(1, 4, VertexAttribType.Int2101010Rev, normalized: true, offset: 8)
-                .Integer(2, 1, offset: 16);
+                .Integer(2, 1, offset: 12);
             GL.VertexArrayElementBuffer(vao, (uint) indexBuffer);
         }
 
@@ -402,15 +414,15 @@ public sealed class MeshPreviewRenderer : IDisposable
             return pixels;
         }
 
-        private void DrawSections<TVertex>(MeshDto<TVertex> mesh, MeshLodDto<TVertex> lod, Materials? materials) where TVertex : struct, IMeshVertex
+        private void DrawSections(MeshPreviewDto mesh, Materials? materials)
         {
-            foreach (var section in lod.Sections)
+            foreach (var section in mesh.Sections)
             {
                 var indexCount = 3L * section.NumFaces;
-                if (indexCount <= 0 || section.FirstIndex < 0 || section.FirstIndex + indexCount > lod.Indices.Length)
+                if (indexCount <= 0 || section.FirstIndex < 0 || section.FirstIndex + indexCount > mesh.Indices.Length)
                     continue;
 
-                materials?.Bind(_shader, mesh.GetMaterial(section)?.Material);
+                materials?.Bind(_shader, mesh.GetMaterial(section));
                 var indexOffset = (nint) section.FirstIndex * sizeof(uint);
                 GL.DrawElements(PrimitiveType.Triangles, (int) indexCount, DrawElementsType.UnsignedInt, indexOffset);
             }
@@ -448,14 +460,23 @@ public sealed class MeshPreviewRenderer : IDisposable
         }
     }
 
+    // We can drop tangent for the preview because we don't need it
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct PreviewVertex(Vector3 position, Vector3 normal, Vector2 uv)
+    {
+        public readonly uint PosXY = Vertex.PackHalf2(position.X, position.Y);
+        public readonly uint PosZ = Vertex.PackHalf2(position.Z, 1f);
+        public readonly uint Normal = Vertex.PackRgb10A2Snorm(normal.X, normal.Y, normal.Z, 0);
+        public readonly uint Uv = Vertex.PackHalf2(uv.X, uv.Y);
+    }
+
     private sealed class Materials(ETexturePlatform texturePlatform) : IDisposable
     {
         public ExportOptions Options { get; } = new(
             naniteMeshFormat: ENaniteMeshFormat.NoNanite,
             texturePlatform: texturePlatform,
             exportMorphTargets: false,
-            socketFormat: ESocketFormat.None,
-            preferredMeshLodIndex: 1
+            socketFormat: ESocketFormat.None
         );
 
         private readonly SnooperOptions _textureOptions = new(texturePlatform: texturePlatform, maxTextureMipSize: MaxPreviewSize, singleTextureMip: true);
@@ -493,13 +514,13 @@ public sealed class MeshPreviewRenderer : IDisposable
             }
 
             var albedo = GetTexture(surface?.BaseColorTexture);
-            var masked = surface?.BlendMode == EBlendMode.BLEND_Masked;
-            var mask = masked ? GetTexture(surface?.OpacityTexture) : null;
+            var alphaCutoff = surface is { BlendMode: EBlendMode.BLEND_Masked } ? surface.AlphaCutoff : 0;
+            var mask = alphaCutoff > 0 ? GetTexture(surface?.OpacityTexture) : null;
             albedo?.Bind(0);
             mask?.Bind(1);
             shader.SetUniform("uHasAlbedo", albedo != null ? 1 : 0);
             shader.SetUniform("uHasMask", mask != null ? 1 : 0);
-            shader.SetUniform("uAlphaCutoff", masked ? surface!.AlphaCutoff : 0);
+            shader.SetUniform("uAlphaCutoff", alphaCutoff);
             shader.SetUniform("uTint", surface is { BaseColor: var tint } ? new Vector3(tint.X, tint.Y, tint.Z) : new Vector3(0.52f, 0.59f, 0.68f));
         }
 

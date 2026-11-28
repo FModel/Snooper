@@ -19,7 +19,6 @@ using Snooper.Rendering.Cache;
 using Snooper.Rendering.Components.Descriptors;
 using Snooper.Rendering.Components.Primitive;
 using Snooper.Rendering.Components.Transforms;
-using Snooper.Rendering.Components.Visualization;
 using Snooper.Rendering.Primitives;
 
 namespace Snooper.Rendering.Components.Mesh;
@@ -46,7 +45,7 @@ public readonly struct Vertex(Vector3 position, Vector4 normal, Vector3 tangent,
             new Vector3(vertex.Tangent.X, vertex.Tangent.Z, vertex.Tangent.Y),
             new Vector2(vertex.Uv.U, vertex.Uv.V), texLayer);
 
-    private static uint PackHalf2(float x, float y)
+    internal static uint PackHalf2(float x, float y)
     {
         uint hx = BitConverter.HalfToUInt16Bits((Half)x);
         uint hy = BitConverter.HalfToUInt16Bits((Half)y);
@@ -55,7 +54,7 @@ public readonly struct Vertex(Vector3 position, Vector4 normal, Vector3 tangent,
 
     private static uint PackRgb10A2Snorm(Vector4 v) => PackRgb10A2Snorm(v.X, v.Y, v.Z, Snorm2(v.W));
     private static uint PackRgb10A2Snorm(Vector3 v, uint texLayer) => PackRgb10A2Snorm(v.X, v.Y, v.Z, texLayer & 0x3u);
-    private static uint PackRgb10A2Snorm(float x, float y, float z, uint w) => Snorm10(x) | (Snorm10(y) << 10) | (Snorm10(z) << 20) | (w << 30);
+    internal static uint PackRgb10A2Snorm(float x, float y, float z, uint w) => Snorm10(x) | (Snorm10(y) << 10) | (Snorm10(z) << 20) | (w << 30);
     private static uint Snorm10(float f) => (uint)(int)MathF.Round(Math.Clamp(f, -1f, 1f) * 511f) & 0x3FFu;
     private static uint Snorm2(float f) => f < 0f ? 3u : 1u;
 }
