@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.WorldPartition;
 using CUE4Parse.UE4.Objects.Core.Math;
@@ -19,6 +19,7 @@ public class CellActor : StreamableActor
 
     private readonly FSoftObjectPath? _world;
     private readonly Vector3? _loadingExtents;
+    private readonly HashSet<string> _visitedWorlds;
 
     public CellActor(UWorldPartitionRuntimeCell cell, bool isPersistent = false) : base(cell, isPersistent)
     {
@@ -26,6 +27,7 @@ public class CellActor : StreamableActor
         DataLayers = cell.DataLayers?.DataLayers.Select(x => x.Text).ToArray() ?? [];
         IsVisible = DataLayers.Length == 0 || IsPersistent; // a cell in a data layer waits for that layer to be turned on
 
+        _visitedWorlds = [];
         if (cell.RuntimeCellData?.TryLoad<UWorldPartitionRuntimeCellData>(out var data) == true)
         {
             Is2D = data is UWorldPartitionRuntimeCellDataHashSet { bIs2D: true };
@@ -57,11 +59,14 @@ public class CellActor : StreamableActor
         }
     }
 
-    public CellActor(FSoftObjectPath worldAsset, UWorld world, bool isPersistent = false, Transform? transform = null) : base(world, isPersistent)
+    public CellActor(FSoftObjectPath worldAsset, UWorld world, bool isPersistent = false, Transform? transform = null, HashSet<string>? visitedWorlds = null) : base(world, isPersistent)
     {
         Components.Add(new SpatialComponent(transform, "CellRoot"));
         DataLayers = [];
         _world = worldAsset.WithoutOwner();
+
+        visitedWorlds ??= [];
+        _visitedWorlds = visitedWorlds;
     }
 
     public CellActor(FWorldCompositionTile tile, FIntVector position) : base(tile.PackageName.Text.SubstringAfterLast('/'))
@@ -77,6 +82,7 @@ public class CellActor : StreamableActor
         _loadingExtents = new Vector3(extents.X, extents.Z, extents.Y);
         Components.Add(new CellRootComponent(new Vector3(center.X, center.Z, center.Y), new Vector3(offset.X, offset.Z, offset.Y)));
         _world = new FSoftObjectPath($"{tile.PackageName.Text}.{Name}", string.Empty);
+        _visitedWorlds = [];
     }
 
     protected override CullingBounds? LoadingBounds
@@ -102,7 +108,7 @@ public class CellActor : StreamableActor
         if (_world is not { } world || ActorManager?.FileProvider is not { } provider)
             throw new InvalidOperationException($"{Name} has no world to build.");
 
-        var actor = new WorldActor(world.TryLoad<UWorld>(provider, out var loaded) ? loaded : throw new InvalidOperationException($"{Name} world asset could not be loaded."));
+        var actor = new WorldActor(world.TryLoad<UWorld>(provider, out var loaded) ? loaded : throw new InvalidOperationException($"{Name} world asset could not be loaded."), visitedWorlds: _visitedWorlds);
         if (RootComponent is CellRootComponent root && actor.RootComponent != null)
         {
             // this root is the center of the cell, not its origin, so cancel it on the world below

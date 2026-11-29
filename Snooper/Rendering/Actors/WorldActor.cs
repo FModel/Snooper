@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using CUE4Parse_Conversion;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
@@ -20,8 +20,11 @@ public class WorldActor : Actor
     private readonly Dictionary<string, string> _dataLayers = new();
     private readonly HashSet<string> _visibleDataLayers = [];
 
-    public WorldActor(UWorld world, IProgress<string>? progress = null, CancellationToken ct = default) : base(world)
+    public WorldActor(UWorld world, IProgress<string>? progress = null, CancellationToken ct = default, HashSet<string>? visitedWorlds = null) : base(world)
     {
+        visitedWorlds ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        visitedWorlds.Add(world.GetFullName());
+
         Components.Add(new SpatialComponent(null, "WorldRoot"));
 
         var level = world.PersistentLevel.Load<ULevel>();
@@ -86,7 +89,7 @@ public class WorldActor : Actor
         {
             ct.ThrowIfCancellationRequested();
             progress?.Report($"{world.Name} ... Streaming Levels {i + 1}/{length}");
-            Process(world.StreamingLevels![i]); // TODO: these fucking streaming levels can reference each other
+            Process(world.StreamingLevels![i], visitedWorlds); // TODO: these fucking streaming levels can reference each other
         }
 
         void ProcessDataLayers()
@@ -128,13 +131,13 @@ public class WorldActor : Actor
         }
     }
 
-    private void Process(FPackageIndex? ptr)
+    private void Process(FPackageIndex? ptr, HashSet<string> visitedWorlds)
     {
         switch (ptr?.Load())
         {
             case UWorldPartition partition:
             {
-                Process(partition.RuntimeHash); // UWorldPartitionRuntimeHash
+                Process(partition.RuntimeHash, visitedWorlds); // UWorldPartitionRuntimeHash
                 break;
             }
             case UWorldPartitionRuntimeHashSet set:
@@ -142,7 +145,7 @@ public class WorldActor : Actor
                 var hlod = set.RuntimeStreamingData.OrderBy(x => x.LoadingRange).ElementAt(1);
                 for (var i = 0; i < hlod.SpatiallyLoadedCells.Length; i++)
                 {
-                    Process(hlod.SpatiallyLoadedCells[i]); // UWorldPartitionRuntimeLevelStreamingCell
+                    Process(hlod.SpatiallyLoadedCells[i], visitedWorlds); // UWorldPartitionRuntimeLevelStreamingCell
                 }
                 break;
             }
@@ -150,18 +153,21 @@ public class WorldActor : Actor
             {
                 for (var i = 0; i < spatial.StreamingGrids[0].GridLevels[0].LayerCells.Length; i++)
                 {
-                    Process(spatial.StreamingGrids[0].GridLevels[0].LayerCells[i].GridCells[0]); // UWorldPartitionRuntimeLevelStreamingCell
+                    Process(spatial.StreamingGrids[0].GridLevels[0].LayerCells[i].GridCells[0], visitedWorlds); // UWorldPartitionRuntimeLevelStreamingCell
                 }
                 break;
             }
             case UWorldPartitionRuntimeLevelStreamingCell cell:
             {
-                Process(cell.LevelStreaming); // UWorldPartitionLevelStreamingDynamic
+                Process(cell.LevelStreaming, visitedWorlds); // UWorldPartitionLevelStreamingDynamic
                 break;
             }
             case ULevelStreaming { WorldAsset: { } worldAsset } streaming when worldAsset.TryLoad<UWorld>(out var world):
             {
-                Children.Add(new CellActor(worldAsset, world, streaming is ULevelStreamingAlwaysLoaded or ULevelStreamingPersistent, streaming.LevelTransform));
+                if (!visitedWorlds.Add(world.GetFullName()))
+                    return; // avoid infinite recursion by exiting if this world has already been processed
+
+                Children.Add(new CellActor(worldAsset, world, streaming is ULevelStreamingAlwaysLoaded or ULevelStreamingPersistent, streaming.LevelTransform, visitedWorlds));
                 break;
             }
         }
