@@ -6,8 +6,8 @@ uniform bool uScanPaused;
 const float TintOpacity = 0.1;
 const float ScanPeriod = 10.0; // metres between two fronts, so several climb a wall at once
 const float ScanTrail = 3.0; // metres the triangles stay lit below a front
-const float WireBase = 0.05; // how much of the triangles shows between the fronts
-const float PausedWire = 0.25; // and everywhere while paused
+const float WireBase = 0.15; // how much of the triangles shows between the fronts
+const float PausedWire = 0.5; // and everywhere while paused
 const float RimStrength = 1.5;
 
 struct PerMaterialData
