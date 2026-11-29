@@ -479,7 +479,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             socketFormat: ESocketFormat.None
         );
 
-        private readonly SnooperOptions _textureOptions = new(texturePlatform: texturePlatform, maxTextureMipSize: MaxPreviewSize, singleTextureMip: true);
+        private readonly SnooperOptions _textureOptions = new(texturePlatform: texturePlatform, maxTextureMipSize: 256, singleTextureMip: true);
         private readonly ExportSessionCache _cache = new();
         private readonly Dictionary<string, Texture2D?> _textures = new(StringComparer.OrdinalIgnoreCase);
 
