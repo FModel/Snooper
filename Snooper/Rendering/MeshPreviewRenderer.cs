@@ -3,8 +3,6 @@ using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using CUE4Parse.FileProvider;
-using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.GameTypes.Nascar.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Engine;
@@ -32,10 +30,8 @@ using Snooper.Rendering.Primitives;
 
 namespace Snooper.Rendering;
 
-public sealed class MeshPreviewRenderer : IDisposable
+public sealed class MeshPreviewRenderer(int resolution) : IDisposable
 {
-    public const int MaxPreviewSize = 128;
-
     private readonly BlockingCollection<Action<RenderContext>> _jobs = [];
     private unsafe Window* _window;
     private Thread? _worker;
@@ -56,7 +52,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             GLFW.WindowHint(WindowHintInt.ContextVersionMajor, 4);
             GLFW.WindowHint(WindowHintInt.ContextVersionMinor, 6);
             GLFW.WindowHint(WindowHintOpenGlProfile.OpenGlProfile, OpenGlProfile.Core);
-            _window = GLFW.CreateWindow(MaxPreviewSize, MaxPreviewSize, "Snooper mesh previews", null, null);
+            _window = GLFW.CreateWindow(1, 1, "Snooper Mesh Previews", null, null);
         }
         finally
         {
@@ -92,7 +88,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             if (loadBindings)
                 GL.LoadBindings(new GLFWBindingsContext());
 
-            using var context = new RenderContext();
+            using var context = new RenderContext(resolution);
             ready.SetResult();
             foreach (var job in _jobs.GetConsumingEnumerable())
             {
@@ -109,7 +105,7 @@ public sealed class MeshPreviewRenderer : IDisposable
         }
     }
 
-    public Task<byte[]?> RenderAsync(IFileProvider provider, GameFile file, ETexturePlatform texturePlatform)
+    public byte[]? Render(UObject asset, float screenHeight)
     {
         if (!_isReady)
             throw new InvalidOperationException("The mesh preview renderer is not initialized.");
@@ -119,16 +115,8 @@ public sealed class MeshPreviewRenderer : IDisposable
         {
             try
             {
-                var package = provider.LoadPackage(file);
-                var index = package.GetExportIndex(file.NameWithoutExtension, StringComparison.OrdinalIgnoreCase);
-                if (new FPackageIndex(package, Math.Max(0, index) + 1).ResolvedObject?.Object?.Value is not { } asset)
-                {
-                    completion.SetResult(null);
-                    return;
-                }
-
-                using var materials = new Materials(texturePlatform);
-                completion.SetResult(context.Render(asset, materials));
+                using var materials = new Materials(asset.Owner?.Provider?.Versions.Platform ?? ETexturePlatform.DesktopMobile, resolution);
+                completion.SetResult(context.Render(asset, materials, resolution / screenHeight));
             }
             catch (Exception exception)
             {
@@ -136,7 +124,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             }
         });
 
-        return completion.Task;
+        return completion.Task.GetAwaiter().GetResult();
     }
 
     public unsafe void Dispose()
@@ -154,8 +142,8 @@ public sealed class MeshPreviewRenderer : IDisposable
 
     private sealed class RenderContext : IDisposable
     {
-        private const int ShadowSize = MaxPreviewSize / 2;
-        private const int PreferredLodIndex = 1;
+        private const float FrameCoverage = 0.9f;
+        private const float SphereUvDensity = 3.5449077f / Settings.GlobalScale;
         private const int MeshPass = 0;
         private const int FloorPass = 1;
         private const int ShadowPass = 2;
@@ -163,6 +151,7 @@ public sealed class MeshPreviewRenderer : IDisposable
         private static readonly Vector3 _eye = Vector3.Normalize(new Vector3(0.62f, 0.43f, 1));
         private static readonly Vector3 _right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, _eye));
         private static readonly Vector3 _up = Vector3.Cross(_eye, _right);
+        private static readonly float[] _sphereUvDensities = [SphereUvDensity, SphereUvDensity, SphereUvDensity, SphereUvDensity];
 
         private readonly EmbeddedShader _shader = new("MeshPreview/preview");
         private readonly VertexArray _vao = new();
@@ -170,11 +159,15 @@ public sealed class MeshPreviewRenderer : IDisposable
         private readonly VertexArray _sphereVao = new();
         private readonly int _meshBuffer, _indexBuffer;
         private int _sphereBuffer, _sphereIndexBuffer, _sphereIndexCount;
+        private readonly int _resolution, _shadowSize;
         private readonly int _drawTarget, _readTarget, _drawColor, _drawDepth, _readColor;
         private readonly int _shadowTarget, _shadowTexture;
 
-        public RenderContext()
+        public RenderContext(int resolution)
         {
+            _resolution = resolution;
+            _shadowSize = resolution / 2;
+
             _shader.Generate();
             _shader.Link();
             _shader.Use();
@@ -184,8 +177,8 @@ public sealed class MeshPreviewRenderer : IDisposable
             _shader.SetUniform("uKeyPosition", 1.45f * _eye - 1.6f * _right + 2.2f * _up);
             _shader.SetUniform("uFill", Vector3.Normalize(0.6f * _eye + 0.85f * _right - 0.2f * _up));
             _shader.SetUniform("uRim", Vector3.Normalize(-0.68f * _eye + 0.8f * _right + 0.44f * _up));
-            _shader.SetUniform("uViewportSize", (float) MaxPreviewSize);
-            _shader.SetUniform("uShadowTexel", 1.5f / ShadowSize);
+            _shader.SetUniform("uViewportSize", (float) _resolution);
+            _shader.SetUniform("uShadowTexel", 1.5f / _shadowSize);
 
             _floorVao.Generate();
             _vao.Generate();
@@ -194,10 +187,10 @@ public sealed class MeshPreviewRenderer : IDisposable
             SetVertexLayout(_vao, _meshBuffer, _indexBuffer);
 
             var samples = Math.Min(4, GL.GetInteger(GetPName.MaxSamples));
-            (_drawTarget, _drawColor, _drawDepth) = CreateFramebuffer(samples, true);
-            (_readTarget, _readColor, _) = CreateFramebuffer(0, false);
+            (_drawTarget, _drawColor, _drawDepth) = CreateFramebuffer(_resolution, samples, true);
+            (_readTarget, _readColor, _) = CreateFramebuffer(_resolution, 0, false);
             GL.CreateTextures(TextureTarget.Texture2D, 1, out _shadowTexture);
-            GL.TextureStorage2D(_shadowTexture, 1, SizedInternalFormat.R8, ShadowSize, ShadowSize);
+            GL.TextureStorage2D(_shadowTexture, 1, SizedInternalFormat.R8, _shadowSize, _shadowSize);
             GL.TextureParameter(_shadowTexture, TextureParameterName.TextureMinFilter, (int) TextureMinFilter.Linear);
             GL.TextureParameter(_shadowTexture, TextureParameterName.TextureMagFilter, (int) TextureMagFilter.Linear);
             GL.TextureParameter(_shadowTexture, TextureParameterName.TextureWrapS, (int) TextureWrapMode.ClampToEdge);
@@ -209,23 +202,23 @@ public sealed class MeshPreviewRenderer : IDisposable
                 throw new InvalidOperationException("Could not create the mesh thumbnail shadow framebuffer.");
 
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _drawTarget);
-            GL.Viewport(0, 0, MaxPreviewSize, MaxPreviewSize);
+            GL.Viewport(0, 0, _resolution, _resolution);
             GL.Enable(EnableCap.DepthTest);
             GL.Enable(EnableCap.Multisample);
         }
 
-        private static (int Target, int Color, int Depth) CreateFramebuffer(int samples, bool depth)
+        private static (int Target, int Color, int Depth) CreateFramebuffer(int resolution, int samples, bool depth)
         {
             GL.CreateFramebuffers(1, out int target);
             GL.CreateRenderbuffers(1, out int color);
-            GL.NamedRenderbufferStorageMultisample(color, samples, RenderbufferStorage.Rgba8, MaxPreviewSize, MaxPreviewSize);
+            GL.NamedRenderbufferStorageMultisample(color, samples, RenderbufferStorage.Rgba8, resolution, resolution);
             GL.NamedFramebufferRenderbuffer(target, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, color);
 
             var depthBuffer = 0;
             if (depth)
             {
                 GL.CreateRenderbuffers(1, out depthBuffer);
-                GL.NamedRenderbufferStorageMultisample(depthBuffer, samples, RenderbufferStorage.DepthComponent24, MaxPreviewSize, MaxPreviewSize);
+                GL.NamedRenderbufferStorageMultisample(depthBuffer, samples, RenderbufferStorage.DepthComponent24, resolution, resolution);
                 GL.NamedFramebufferRenderbuffer(target, FramebufferAttachment.DepthAttachment, RenderbufferTarget.Renderbuffer, depthBuffer);
             }
 
@@ -235,7 +228,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             return (target, color, depthBuffer);
         }
 
-        public byte[]? Render(UObject asset, Materials materials)
+        public byte[]? Render(UObject asset, Materials materials, float screenFraction)
         {
             if (asset is UMaterialInterface material)
                 return RenderMaterial(material, materials);
@@ -245,14 +238,24 @@ public sealed class MeshPreviewRenderer : IDisposable
             // Should be noted we still would prefer normal LODs, this only matters for meshes that don't have any normal LODs
             return asset switch
             {
-                USkinnedAsset skinned => RenderMesh(new MeshPreviewDto(skinned, PreferredLodIndex, options), materials),
-                UStaticMesh staticMesh => RenderMesh(new MeshPreviewDto(staticMesh, PreferredLodIndex, options), materials),
+                USkinnedAsset skinned => RenderMesh(new MeshPreviewDto(skinned, ScreenSize(skinned.Bounds), options), materials),
+                UStaticMesh staticMesh => RenderMesh(new MeshPreviewDto(staticMesh, ScreenSize(staticMesh.RenderData?.Bounds), options), materials),
                 UGeometryCollection collection when collection.RenderData?.bHasMeshData != false => RenderMesh(new StaticMeshDto(collection, options), materials),
                 UHoudiniStaticMesh houdini => RenderMesh(new StaticMeshDto(houdini, options), materials),
                 UIRMesh { PartsBuffers.Length: > 0 } irMesh => RenderMesh(new StaticMeshDto(irMesh, 0, options), materials),
                 // UGroomAsset groom => new GroomDto(groom, CancellationToken.None), // TODO: Add when Grooms are supported, they should use hair card LOD for preview by the way (usually second and third LOD)
                 _ => null
             };
+
+            float ScreenSize(FBoxSphereBounds? bounds)
+            {
+                if (bounds is null)
+                    return float.PositiveInfinity;
+
+                var halfSize = new Vector3(bounds.BoxExtent.X, bounds.BoxExtent.Z, bounds.BoxExtent.Y);
+                var projected = Math.Max(Vector3.Dot(halfSize, Vector3.Abs(_right)), Vector3.Dot(halfSize, Vector3.Abs(_up)));
+                return FrameCoverage * bounds.SphereRadius / projected * screenFraction;
+            }
         }
 
         private byte[]? RenderMesh(StaticMeshDto dto, Materials materials)
@@ -287,7 +290,8 @@ public sealed class MeshPreviewRenderer : IDisposable
                 var center = bounds.GetCenter();
                 var extent = bounds.GetExtent();
                 var halfSize = new Vector3(extent.X, extent.Z, extent.Y) * Settings.GlobalScale;
-                if (!SetFraming(new Vector3(center.X, center.Z, center.Y) * Settings.GlobalScale, halfSize))
+                materials.PixelsPerUnit = SetFraming(new Vector3(center.X, center.Z, center.Y) * Settings.GlobalScale, halfSize);
+                if (materials.PixelsPerUnit <= 0)
                     return null;
 
                 GL.NamedBufferData(_meshBuffer, vertexCount * Unsafe.SizeOf<PreviewVertex>(), vertices, BufferUsageHint.StreamDraw);
@@ -310,11 +314,11 @@ public sealed class MeshPreviewRenderer : IDisposable
             if (_sphereIndexCount == 0)
                 CreateMaterialSphere();
 
-            SetFraming(Vector3.Zero, Vector3.One);
+            materials.PixelsPerUnit = SetFraming(Vector3.Zero, Vector3.One);
             BeginShadowPass(_sphereVao);
             GL.DrawElements(PrimitiveType.Triangles, _sphereIndexCount, DrawElementsType.UnsignedInt, 0);
             BeginMeshPass();
-            materials.Bind(_shader, material);
+            materials.Bind(_shader, material, _sphereUvDensities);
             GL.DrawElements(PrimitiveType.Triangles, _sphereIndexCount, DrawElementsType.UnsignedInt, 0);
             return ReadPreview();
         }
@@ -353,11 +357,11 @@ public sealed class MeshPreviewRenderer : IDisposable
             GL.VertexArrayElementBuffer(vao, (uint) indexBuffer);
         }
 
-        private bool SetFraming(Vector3 center, Vector3 halfSize)
+        private float SetFraming(Vector3 center, Vector3 halfSize)
         {
             var projected = Math.Max(Vector3.Dot(halfSize, Vector3.Abs(_right)), Vector3.Dot(halfSize, Vector3.Abs(_up)));
             if (!float.IsFinite(projected) || projected <= 0)
-                return false;
+                return 0;
 
             var halfDepth = Vector3.Dot(halfSize, Vector3.Abs(_eye));
             var inverseDistance = 1 / Math.Max(6 * projected, 5 * halfDepth);
@@ -375,7 +379,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             }
 
             var size = max - min;
-            var scale = 1.8f / Math.Max(size.X, size.Y);
+            var scale = 2 * FrameCoverage / Math.Max(size.X, size.Y);
             _shader.SetUniform("uCenter", center);
             _shader.SetUniform("uScale", scale);
             _shader.SetUniform("uFrameOffset", -(min + max) * (0.5f * scale));
@@ -383,7 +387,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             _shader.SetUniform("uDepthScale", 0.9f * (1 - halfDepth * inverseDistance) / Math.Max(halfDepth, 0.0001f));
 
             _shader.SetUniform("uGroundY", -halfSize.Y - 0.008f * projected);
-            return true;
+            return _resolution * scale / 2;
         }
 
         private void BeginShadowPass(VertexArray vao)
@@ -391,7 +395,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             GL.BindVertexArray(vao);
             GL.BindTextureUnit(2, 0);
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _shadowTarget);
-            GL.Viewport(0, 0, ShadowSize, ShadowSize);
+            GL.Viewport(0, 0, _shadowSize, _shadowSize);
             GL.Clear(ClearBufferMask.ColorBufferBit);
             _shader.SetUniform("uDrawPass", ShadowPass);
         }
@@ -399,7 +403,7 @@ public sealed class MeshPreviewRenderer : IDisposable
         private void BeginMeshPass()
         {
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _drawTarget);
-            GL.Viewport(0, 0, MaxPreviewSize, MaxPreviewSize);
+            GL.Viewport(0, 0, _resolution, _resolution);
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
             DrawFloorShadow();
         }
@@ -407,10 +411,10 @@ public sealed class MeshPreviewRenderer : IDisposable
         private byte[] ReadPreview()
         {
             // Resolve into top down row order for WPF
-            GL.BlitNamedFramebuffer(_drawTarget, _readTarget, 0, 0, MaxPreviewSize, MaxPreviewSize, 0, MaxPreviewSize, MaxPreviewSize, 0, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
+            GL.BlitNamedFramebuffer(_drawTarget, _readTarget, 0, 0, _resolution, _resolution, 0, _resolution, _resolution, 0, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
             GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _readTarget);
-            var pixels = new byte[MaxPreviewSize * MaxPreviewSize * 4];
-            GL.ReadPixels(0, 0, MaxPreviewSize, MaxPreviewSize, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
+            var pixels = new byte[_resolution * _resolution * 4];
+            GL.ReadPixels(0, 0, _resolution, _resolution, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
             return pixels;
         }
 
@@ -422,7 +426,7 @@ public sealed class MeshPreviewRenderer : IDisposable
                 if (indexCount <= 0 || section.FirstIndex < 0 || section.FirstIndex + indexCount > mesh.Indices.Length)
                     continue;
 
-                materials?.Bind(_shader, mesh.GetMaterial(section));
+                materials?.Bind(_shader, mesh.GetMaterial(section), mesh.GetLocalUVDensities(section));
                 var indexOffset = (nint) section.FirstIndex * sizeof(uint);
                 GL.DrawElements(PrimitiveType.Triangles, (int) indexCount, DrawElementsType.UnsignedInt, indexOffset);
             }
@@ -470,7 +474,7 @@ public sealed class MeshPreviewRenderer : IDisposable
         public readonly uint Uv = Vertex.PackHalf2(uv.X, uv.Y);
     }
 
-    private sealed class Materials(ETexturePlatform texturePlatform) : IDisposable
+    private sealed class Materials(ETexturePlatform texturePlatform, int resolution) : IDisposable
     {
         public ExportOptions Options { get; } = new(
             naniteMeshFormat: ENaniteMeshFormat.NoNanite,
@@ -479,11 +483,12 @@ public sealed class MeshPreviewRenderer : IDisposable
             socketFormat: ESocketFormat.None
         );
 
-        private readonly SnooperOptions _textureOptions = new(texturePlatform: texturePlatform, maxTextureMipSize: MaxPreviewSize, singleTextureMip: true);
+        public float PixelsPerUnit { get; set; }
+
         private readonly ExportSessionCache _cache = new();
         private readonly Dictionary<string, Texture2D?> _textures = new(StringComparer.OrdinalIgnoreCase);
 
-        public void Bind(ShaderProgram shader, FPackageIndex? reference)
+        public void Bind(ShaderProgram shader, FPackageIndex? reference, float[]? uvDensities)
         {
             UMaterialInterface? material = null;
             try
@@ -495,10 +500,10 @@ public sealed class MeshPreviewRenderer : IDisposable
                 Log.Debug(e, "Could not resolve thumbnail material {Material}", reference?.Name);
             }
 
-            Bind(shader, material);
+            Bind(shader, material, uvDensities);
         }
 
-        public void Bind(ShaderProgram shader, UMaterialInterface? material)
+        public void Bind(ShaderProgram shader, UMaterialInterface? material, float[]? uvDensities)
         {
             PbrMaterialDto? surface = null;
             if (material != null)
@@ -513,9 +518,9 @@ public sealed class MeshPreviewRenderer : IDisposable
                 }
             }
 
-            var albedo = GetTexture(surface?.BaseColorTexture);
+            var albedo = GetTexture(surface?.BaseColorTexture, material, uvDensities);
             var alphaCutoff = surface is { BlendMode: EBlendMode.BLEND_Masked } ? surface.AlphaCutoff : 0;
-            var mask = alphaCutoff > 0 ? GetTexture(surface?.OpacityTexture) : null;
+            var mask = alphaCutoff > 0 ? GetTexture(surface?.OpacityTexture, material, uvDensities) : null;
             albedo?.Bind(0);
             mask?.Bind(1);
             shader.SetUniform("uHasAlbedo", albedo != null ? 1 : 0);
@@ -524,7 +529,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             shader.SetUniform("uTint", surface is { BaseColor: var tint } ? new Vector3(tint.X, tint.Y, tint.Z) : new Vector3(0.52f, 0.59f, 0.68f));
         }
 
-        private Texture2D? GetTexture(UTexture? asset)
+        private Texture2D? GetTexture(UTexture? asset, UMaterialInterface? material, float[]? uvDensities)
         {
             if (asset is null)
                 return null;
@@ -536,7 +541,7 @@ public sealed class MeshPreviewRenderer : IDisposable
             Texture2D? texture = new(asset);
             try
             {
-                texture.Prepare(_textureOptions);
+                texture.Prepare(new SnooperOptions(texturePlatform: texturePlatform, maxTextureMipSize: GetMipSize(asset, material, uvDensities)));
                 texture.Generate();
                 if (!texture.IsReadyForBindless)
                 {
@@ -553,6 +558,31 @@ public sealed class MeshPreviewRenderer : IDisposable
 
             _textures.Add(path, texture);
             return texture;
+        }
+
+        private int GetMipSize(UTexture texture, UMaterialInterface? material, float[]? uvDensities)
+        {
+            if (uvDensities is null || FindStreamingInfo(material, texture.Name) is not { SamplingScale: > 0 } info || (uint) info.UVChannelIndex >= uvDensities.Length)
+                return resolution;
+
+            var texels = uvDensities[info.UVChannelIndex] * Settings.GlobalScale * info.SamplingScale * PixelsPerUnit;
+            return texels > 0 ? (int) BitOperations.RoundUpToPowerOf2((uint) MathF.Ceiling(Math.Min(texels, 1 << 14))) : resolution;
+
+            static FMaterialTextureInfo? FindStreamingInfo(UMaterialInterface? material, string textureName)
+            {
+                while (material != null)
+                {
+                    foreach (var info in material.TextureStreamingData)
+                    {
+                        if (info.TextureName.Text.Equals(textureName, StringComparison.OrdinalIgnoreCase))
+                            return info;
+                    }
+
+                    material = material is UMaterialInstance { Parent: { } parent } && parent.TryLoad<UMaterialInterface>(out var loaded) ? loaded : null;
+                }
+
+                return null;
+            }
         }
 
         public void Dispose()

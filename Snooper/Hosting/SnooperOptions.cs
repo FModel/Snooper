@@ -11,12 +11,10 @@ public sealed class SnooperOptions(
     bool loadMorphTargets = true,
     ESocketFormat socketFormat = ESocketFormat.Bone,
     bool includeDisabledMeshSections = false,
-    int maxTextureMipSize = 1024,
-    bool singleTextureMip = false)
+    int maxTextureMipSize = 1024)
 {
     public EMaterialDepth MaterialDepth { get; } = materialDepth;
     public int MaxTextureMipSize { get; } = maxTextureMipSize;
-    public bool SingleTextureMip { get; } = singleTextureMip;
 
     private ExportOptions? _exportOptions;
     public ExportOptions ToExportOptions() => _exportOptions ??= new ExportOptions(
