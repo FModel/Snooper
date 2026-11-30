@@ -154,6 +154,7 @@ public partial class EditorWindow : GameWindow, IGameWindow
 
     public void Hide()
     {
+        CursorState = CursorState.Normal;
         Manager.IsFullscreen = false;
         IsVisible = false;
         IsEventDriven = true;

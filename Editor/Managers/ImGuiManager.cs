@@ -238,7 +238,10 @@ public abstract class ImGuiManager : SceneManager
                 _show = !_show;
 
             if (Window.IsKeyPressed(Keys.Escape) && !ImGui.GetIO().WantTextInput && !ImGui.IsPopupOpen(string.Empty, ImGuiPopupFlags.AnyPopup))
+            {
                 Window.Close();
+                return;
+            }
 
             var active = GetSystem<CameraSystem>()?.Active;
             if (_show)
