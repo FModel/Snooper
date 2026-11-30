@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets.Exports.Material;
@@ -69,6 +70,7 @@ public sealed partial class MaterialNode
     public MaterialNode(UUnrealMaterial material)
     {
         var provider = material.Owner?.Provider;
+        var materialPath = material.GetPathName();
 
         Name = material.Name;
         ProjectName = provider?.ProjectName ?? string.Empty;
@@ -121,6 +123,29 @@ public sealed partial class MaterialNode
                 ReadShaderMaps(root);
                 break;
             }
+        }
+
+        var ordered = new List<KeyValuePair<string, TextureParameter>>(_textures);
+        SortByProximity(ordered, x => x.Value.Path);
+        _textures.Clear();
+        foreach (var (key, value) in ordered)
+        {
+            _textures.Add(key, value);
+        }
+
+        void SortByProximity<T>(List<T> items, Func<T, string> pathOf)
+        {
+            if (items.Count < 2) return;
+
+            var keys = new int[items.Count];
+            for (var i = 0; i < keys.Length; i++)
+            {
+                var path = pathOf(items[i]).AsSpan();
+                var shared = path[..path.CommonPrefixLength(materialPath)].Count('/');
+                keys[i] = -shared * keys.Length + i;
+            }
+
+            keys.AsSpan().Sort(CollectionsMarshal.AsSpan(items));
         }
 
         void ReadParameterValues(UMaterialInstanceConstant constant)
@@ -180,6 +205,8 @@ public sealed partial class MaterialNode
                 if (index is { IsNull: false } && !_referencedTextures.Exists(x => x.Name == index.Name))
                     _referencedTextures.Add(new TextureParameter(index, provider));
             }
+
+            SortByProximity(_referencedTextures, x => x.Path);
 
             if (cooked.TextureStreamingData.Length > 0)
             {

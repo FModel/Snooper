@@ -19,7 +19,7 @@ public abstract class ActorManager(IFileProvider fileProvider) : IGameSystem, IM
     private static Func<ActorSystem, bool> IsSystemNotOfType(Type type) => x => x.GetType() != type;
 
     public uint FragmentColor = FragmentColorMode.Disabled;
-    public bool UseDiffuseColor = fileProvider.ProjectName is not ("DeadByDaylight" or "CosmicShake");
+    public bool UseDiffuseColor = fileProvider.ProjectName is not ("DeadByDaylight" or "CosmicShake" or "Sandfall");
     public readonly WireframeOptions Wireframe = new();
 
     public int ActorCount { get; private set; }
