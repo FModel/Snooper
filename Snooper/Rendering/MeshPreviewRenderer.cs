@@ -110,13 +110,30 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
         if (!_isReady)
             throw new InvalidOperationException("The mesh preview renderer is not initialized.");
 
+        // Materials can be prepared before the render context is created, this way worker can prepare materials while one is rendering
+        var materials = new Materials(asset.Owner?.Provider?.Versions.Platform ?? ETexturePlatform.DesktopMobile, resolution);
+        MeshPreviewDto? mesh;
+        switch (asset)
+        {
+            case UMaterialInterface material:
+                materials.Prepare(material);
+                mesh = null;
+                break;
+            default:
+                mesh = RenderContext.CreateMesh(asset, materials.Options, resolution / screenHeight);
+                if (mesh is not { Vertices.Length: > 0, Indices.Length: >= 3, Sections.Length: > 0 })
+                    return null;
+
+                materials.Prepare(mesh);
+                break;
+        }
+
         var completion = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _jobs.Add(context =>
         {
             try
             {
-                using var materials = new Materials(asset.Owner?.Provider?.Versions.Platform ?? ETexturePlatform.DesktopMobile, resolution);
-                completion.SetResult(context.Render(asset, materials, resolution / screenHeight));
+                completion.SetResult(DrawPreview(context, mesh, materials));
             }
             catch (Exception exception)
             {
@@ -125,6 +142,12 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
         });
 
         return completion.Task.GetAwaiter().GetResult();
+
+        static byte[]? DrawPreview(RenderContext context, MeshPreviewDto? mesh, Materials materials)
+        {
+            using (materials)
+                return mesh is null ? context.RenderMaterial(materials) : context.RenderMesh(mesh, materials);
+        }
     }
 
     public unsafe void Dispose()
@@ -228,24 +251,28 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
             return (target, color, depthBuffer);
         }
 
-        public byte[]? Render(UObject asset, Materials materials, float screenFraction)
+        public static MeshPreviewDto? CreateMesh(UObject asset, ExportOptions options, float screenFraction)
         {
-            if (asset is UMaterialInterface material)
-                return RenderMaterial(material, materials);
-
-            var options = materials.Options;
             // Nanite meshes are not supported for preview rendering, this can be changed in the future but Nanite needs to be optimized first
             // Should be noted we still would prefer normal LODs, this only matters for meshes that don't have any normal LODs
             return asset switch
             {
-                USkinnedAsset skinned => RenderMesh(new MeshPreviewDto(skinned, ScreenSize(skinned.Bounds), options), materials),
-                UStaticMesh staticMesh => RenderMesh(new MeshPreviewDto(staticMesh, ScreenSize(staticMesh.RenderData?.Bounds), options), materials),
-                UGeometryCollection collection when collection.RenderData?.bHasMeshData != false => RenderMesh(new StaticMeshDto(collection, options), materials),
-                UHoudiniStaticMesh houdini => RenderMesh(new StaticMeshDto(houdini, options), materials),
-                UIRMesh { PartsBuffers.Length: > 0 } irMesh => RenderMesh(new StaticMeshDto(irMesh, 0, options), materials),
+                USkinnedAsset skinned => new MeshPreviewDto(skinned, ScreenSize(skinned.Bounds), options),
+                UStaticMesh staticMesh => new MeshPreviewDto(staticMesh, ScreenSize(staticMesh.RenderData?.Bounds), options),
+                UGeometryCollection collection when collection.RenderData?.bHasMeshData != false => PreviewFromMesh(new StaticMeshDto(collection, options)),
+                UHoudiniStaticMesh houdini => PreviewFromMesh(new StaticMeshDto(houdini, options)),
+                UIRMesh { PartsBuffers.Length: > 0 } irMesh => PreviewFromMesh(new StaticMeshDto(irMesh, 0, options)),
                 // UGroomAsset groom => new GroomDto(groom, CancellationToken.None), // TODO: Add when Grooms are supported, they should use hair card LOD for preview by the way (usually second and third LOD)
                 _ => null
             };
+
+            static MeshPreviewDto? PreviewFromMesh(StaticMeshDto mesh)
+            {
+                using (mesh)
+                {
+                    return mesh.LODs is [var lod, ..] ? new MeshPreviewDto(lod) : null;
+                }
+            }
 
             float ScreenSize(FBoxSphereBounds? bounds)
             {
@@ -258,17 +285,8 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
             }
         }
 
-        private byte[]? RenderMesh(StaticMeshDto dto, Materials materials)
+        public byte[]? RenderMesh(MeshPreviewDto mesh, Materials materials)
         {
-            using var mesh = dto;
-            return mesh.LODs.FirstOrDefault() is { } lod ? RenderMesh(new MeshPreviewDto(lod), materials) : null;
-        }
-
-        private byte[]? RenderMesh(MeshPreviewDto mesh, Materials materials)
-        {
-            if (mesh.Vertices.Length == 0 || mesh.Indices.Length < 3 || mesh.Sections.Length == 0)
-                return null;
-
             var vertexCount = mesh.Vertices.Length;
             var vertices = ArrayPool<PreviewVertex>.Shared.Rent(vertexCount);
             try
@@ -309,7 +327,7 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
             return ReadPreview();
         }
 
-        private byte[] RenderMaterial(UMaterialInterface material, Materials materials)
+        public byte[] RenderMaterial(Materials materials)
         {
             if (_sphereIndexCount == 0)
                 CreateMaterialSphere();
@@ -318,7 +336,7 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
             BeginShadowPass(_sphereVao);
             GL.DrawElements(PrimitiveType.Triangles, _sphereIndexCount, DrawElementsType.UnsignedInt, 0);
             BeginMeshPass();
-            materials.Bind(_shader, material, _sphereUvDensities);
+            materials.Bind(_shader, _sphereUvDensities);
             GL.DrawElements(PrimitiveType.Triangles, _sphereIndexCount, DrawElementsType.UnsignedInt, 0);
             return ReadPreview();
         }
@@ -426,7 +444,7 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
                 if (indexCount <= 0 || section.FirstIndex < 0 || section.FirstIndex + indexCount > mesh.Indices.Length)
                     continue;
 
-                materials?.Bind(_shader, mesh.GetMaterial(section), mesh.GetLocalUVDensities(section));
+                materials?.Bind(_shader, mesh.GetLocalUVDensities(section), mesh.GetMaterial(section));
                 var indexOffset = (nint) section.FirstIndex * sizeof(uint);
                 GL.DrawElements(PrimitiveType.Triangles, (int) indexCount, DrawElementsType.UnsignedInt, indexOffset);
             }
@@ -486,38 +504,52 @@ public sealed class MeshPreviewRenderer(int resolution) : IDisposable
         public float PixelsPerUnit { get; set; }
 
         private readonly ExportSessionCache _cache = new();
+        private readonly Dictionary<FPackageIndex, (UMaterialInterface? Material, PbrMaterialDto? Surface)> _sections = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<string, Texture2D?> _textures = new(StringComparer.OrdinalIgnoreCase);
+        private (UMaterialInterface? Material, PbrMaterialDto? Surface) _sphere;
 
-        public void Bind(ShaderProgram shader, FPackageIndex? reference, float[]? uvDensities)
+        public void Prepare(UMaterialInterface material) => _sphere = (material, ResolveSurface(material));
+
+        public void Prepare(MeshPreviewDto mesh)
         {
-            UMaterialInterface? material = null;
-            try
+            foreach (var section in mesh.Sections)
             {
-                reference?.TryLoad<UMaterialInterface>(out material);
-            }
-            catch (Exception e)
-            {
-                Log.Debug(e, "Could not resolve thumbnail material {Material}", reference?.Name);
-            }
+                if (mesh.GetMaterial(section) is not { } reference || _sections.ContainsKey(reference))
+                    continue;
 
-            Bind(shader, material, uvDensities);
-        }
-
-        public void Bind(ShaderProgram shader, UMaterialInterface? material, float[]? uvDensities)
-        {
-            PbrMaterialDto? surface = null;
-            if (material != null)
-            {
+                UMaterialInterface? material = null;
                 try
                 {
-                    surface = _cache.ResolveMaterial(material, EMaterialDepth.AllLayers);
+                    reference.TryLoad<UMaterialInterface>(out material);
                 }
                 catch (Exception e)
                 {
-                    Log.Debug(e, "Could not resolve thumbnail material {Material}", material.Name);
+                    Log.Debug(e, "Could not resolve thumbnail material {Material}", reference.Name);
                 }
-            }
 
+                _sections.Add(reference, (material, ResolveSurface(material)));
+            }
+        }
+
+        private PbrMaterialDto? ResolveSurface(UMaterialInterface? material)
+        {
+            if (material == null)
+                return null;
+
+            try
+            {
+                return _cache.ResolveMaterial(material, EMaterialDepth.AllLayers);
+            }
+            catch (Exception e)
+            {
+                Log.Debug(e, "Could not resolve thumbnail material {Material}", material.Name);
+                return null;
+            }
+        }
+
+        public void Bind(ShaderProgram shader, float[]? uvDensities, FPackageIndex? reference = null)
+        {
+            var (material, surface) = reference == null ? _sphere : _sections.GetValueOrDefault(reference);
             var albedo = GetTexture(surface?.BaseColorTexture, material, uvDensities);
             var alphaCutoff = surface is { BlendMode: EBlendMode.BLEND_Masked } ? surface.AlphaCutoff : 0;
             var mask = alphaCutoff > 0 ? GetTexture(surface?.OpacityTexture, material, uvDensities) : null;
