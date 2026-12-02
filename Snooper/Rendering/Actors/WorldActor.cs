@@ -86,7 +86,7 @@ public class WorldActor : Actor
         {
             ct.ThrowIfCancellationRequested();
             progress?.Report($"{world.Name} ... Streaming Levels {i + 1}/{length}");
-            Process(world.StreamingLevels![i]); // TODO: these fucking streaming levels can reference each other
+            Process(world.StreamingLevels![i]);
         }
 
         void ProcessDataLayers()

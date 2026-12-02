@@ -102,6 +102,12 @@ public class CellActor : StreamableActor
         if (_world is not { } world || ActorManager?.FileProvider is not { } provider)
             throw new InvalidOperationException($"{Name} has no world to build.");
 
+        for (var parent = Parent; parent != null; parent = parent.Parent)
+        {
+            if (parent is WorldActor && string.Equals(parent.ObjectPath, world.ToString(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"{Name} streams {world}, which is already open above it.");
+        }
+
         var actor = new WorldActor(world.TryLoad<UWorld>(provider, out var loaded) ? loaded : throw new InvalidOperationException($"{Name} world asset could not be loaded."));
         if (RootComponent is CellRootComponent root && actor.RootComponent != null)
         {
