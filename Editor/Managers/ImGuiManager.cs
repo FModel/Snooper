@@ -104,19 +104,18 @@ public abstract class ImGuiManager : SceneManager
                 }
             }
 
-            io.Fonts.AddFontFromFileTTF(@"C:\Windows\Fonts\segoeui.ttf",  16);
-            MergeFontAwesome(faSolid, faRegular, faBrands);
-
-            io.Fonts.AddFontFromFileTTF(@"C:\Windows\Fonts\segoeuib.ttf", 16);
-            MergeFontAwesome(faSolid, faRegular, faBrands);
-
-            io.Fonts.AddFontFromFileTTF(@"C:\Windows\Fonts\seguisb.ttf",  16);
-            MergeFontAwesome(faSolid, faRegular, faBrands);
+            var fontsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+            foreach (var file in new[] { "segoeui", "segoeuib", "seguisb" })
+            {
+                var path = Path.Combine(fontsFolder, $"{file}.ttf");
+                if (File.Exists(path)) io.Fonts.AddFontFromFileTTF(path, 16);
+                else io.Fonts.AddFontDefault();
+                MergeFontAwesome(faSolid, faRegular, faBrands);
+            }
 
             ImGuiNative.ImFontConfig_destroy(cfg);
         }
 
-        io.Fonts.AddFontDefault();
         io.Fonts.Build();
         io.FontGlobalScale = scale;
 
