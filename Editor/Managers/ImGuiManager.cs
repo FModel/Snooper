@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CUE4Parse.FileProvider;
@@ -60,12 +60,13 @@ public abstract class ImGuiManager : SceneManager
         unsafe
         {
             var iniFileNamePtr = Marshal.StringToCoTaskMemUTF8(Bridge.Host.ImGuiIniPath);
-            io.NativePtr->IniFilename = (byte*)iniFileNamePtr;
+            io.NativePtr->IniFilename = (byte*) iniFileNamePtr;
         }
         io.DisplaySize = new Vector2(Settings.DefaultWidthHeight);
 
         var assembly = System.Reflection.Assembly.GetExecutingAssembly();
         var assemblyName = assembly.GetName().Name;
+        var icons = new ImGuiIcons(io.Fonts);
 
         byte[] LoadFont(string name)
         {
@@ -73,7 +74,9 @@ public abstract class ImGuiManager : SceneManager
                 ?? throw new FileNotFoundException($"Embedded font '{name}' not found.");
             using var ms = new MemoryStream();
             stream.CopyTo(ms);
-            return ms.ToArray();
+            var bytes = ms.ToArray();
+            icons.ValidateFont(bytes, name);
+            return bytes;
         }
 
         var faSolid   = LoadFont("fa-solid-900.otf");
@@ -92,31 +95,27 @@ public abstract class ImGuiManager : SceneManager
             // FontDataOwnedByAtlas = 0 because we manage the GCHandle lifetime ourselves
             cfg->FontDataOwnedByAtlas = 0;
 
-            void MergeFontAwesome(byte[] solid, byte[] regular, byte[] brands)
-            {
-                fixed (byte* pSolid   = solid)
-                fixed (byte* pRegular = regular)
-                fixed (byte* pBrands  = brands)
-                {
-                    io.Fonts.AddFontFromMemoryTTF((IntPtr)pSolid,   solid.Length,   14, (IntPtr)cfg, (IntPtr)iconRanges);
-                    io.Fonts.AddFontFromMemoryTTF((IntPtr)pRegular, regular.Length, 14, (IntPtr)cfg, (IntPtr)iconRanges);
-                    io.Fonts.AddFontFromMemoryTTF((IntPtr)pBrands,  brands.Length,  14, (IntPtr)cfg, (IntPtr)iconRanges);
-                }
-            }
-
             var fontsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-            foreach (var file in new[] { "segoeui", "segoeuib", "seguisb" })
+            fixed (byte* pSolid = faSolid)
+            fixed (byte* pRegular = faRegular)
+            fixed (byte* pBrands = faBrands)
             {
-                var path = Path.Combine(fontsFolder, $"{file}.ttf");
-                if (File.Exists(path)) io.Fonts.AddFontFromFileTTF(path, 16);
-                else io.Fonts.AddFontDefault();
-                MergeFontAwesome(faSolid, faRegular, faBrands);
+                foreach (var file in new[] { "segoeui", "segoeuib", "seguisb" })
+                {
+                    var path = Path.Combine(fontsFolder, $"{file}.ttf");
+                    var font = File.Exists(path) ? io.Fonts.AddFontFromFileTTF(path, 16) : io.Fonts.AddFontDefault();
+                    io.Fonts.AddFontFromMemoryTTF((IntPtr) pSolid, faSolid.Length, 14, (IntPtr) cfg, (IntPtr) iconRanges);
+                    io.Fonts.AddFontFromMemoryTTF((IntPtr) pRegular, faRegular.Length, 14, (IntPtr) cfg, (IntPtr) iconRanges);
+                    io.Fonts.AddFontFromMemoryTTF((IntPtr) pBrands, faBrands.Length, 14, (IntPtr) cfg, (IntPtr) iconRanges);
+                    icons.Register(font);
+                }
+
+                icons.Build();
             }
 
             ImGuiNative.ImFontConfig_destroy(cfg);
         }
 
-        io.Fonts.Build();
         io.FontGlobalScale = scale;
 
         io.ConfigFlags |= ImGuiConfigFlags.DockingEnable;

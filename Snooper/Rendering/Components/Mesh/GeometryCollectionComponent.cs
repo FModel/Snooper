@@ -135,4 +135,6 @@ public class GeometryCollectionComponent : StaticMeshComponent
             actor.Components.Remove(component);
         }
     }
+
+    public override string Icon => Settings.GeometryCollectionIcon;
 }

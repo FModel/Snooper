@@ -37,6 +37,7 @@ public static class Settings
     public static readonly Vector4 YellowColor = new(1f, 1f, 0.4f, 1f);
     public static readonly Vector4 GreenColor = new(0.4f, 1f, 0.4f, 1f);
 
+    // Font Awesome icons
     public const string TrashIcon = "\uf1f8";
     public const string AddIcon = "\uf055";
     public const string ClipboardListIcon = "\uf46d";
@@ -108,7 +109,6 @@ public static class Settings
     public const string ToggleOnIcon = "\uf205";
     public const string ToggleOffIcon = "\uf204";
     public const string PlugIcon = "\uf1e6";
-    public const string BoneIcon = "\uf5d7";
     public const string UpRightAndDownLeftFromCenterIcon = "\uf424";
     public const string DownLeftAndUpRightToCenterIcon = "\uf422";
     public const string PlusIcon = "\uf067";
@@ -116,6 +116,12 @@ public static class Settings
     public const string SmogIcon = "\uf75f";
     public const string CloudSunIcon = "\uf6c4";
     public const string SunIcon = "\uf185";
+
+    // Custom icons
+    public const string GroomIcon = "\ue000"; // For later
+    public const string SkinnedMeshIcon = "\ue001";
+    public const string SkeletonIcon = "\ue002";
+    public const string GeometryCollectionIcon = "\ue003";
 
     public const string ViewportWindow = $"{CubeIcon}  Viewport";
     public const string SceneHierarchyWindow = $"{RoadIcon}  Hierarchy";
@@ -125,7 +131,7 @@ public static class Settings
     public const string SettingsWindow = $"{GearIcon}  Settings";
     public const string ContentWindow = $"{BoxArchiveIcon}  Content";
     public const string MorphTargetsWindow = $"{BarsProgressIcon}  Morph Targets";
-    public const string SkeletonWindow = $"{BoneIcon}  Skeleton Tree";
+    public const string SkeletonWindow = $"{SkeletonIcon}  Skeleton Tree";
     public const string MaterialInspectorWindow = $"{PaletteIcon}  Material Inspector";
     public const string TextureInspectorWindow = $"{ImageIcon}  Texture Inspector";
     public const string MemoryWindow = $"{DatabaseIcon}  Memory";

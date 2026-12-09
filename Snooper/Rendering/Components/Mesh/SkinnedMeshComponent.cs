@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.Component.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.Engine;
@@ -449,7 +449,7 @@ public class SkinnedMeshComponent : MeshComponent
 
     private const string SkeletonLabel = "Skeleton";
     private HeaderButtons SkeletonButtons => field ??= new HeaderButtons(SkeletonLabel)
-        .Add(Settings.BoneIcon, "Skeleton Tree", () => WindowRequests.Request(Settings.SkeletonWindow))
+        .Add(Settings.SkeletonIcon, "Skeleton Tree", () => WindowRequests.Request(Settings.SkeletonWindow))
         .Add(Settings.CopyIcon, "Copy Path", () => ImGui.SetClipboardText(Descriptor.Skeleton?.Path));
 
     public override void DrawControls()
@@ -494,7 +494,7 @@ public class SkinnedMeshComponent : MeshComponent
         }
     }
 
-    public override string Icon => "\uf5d7";
+    public override string Icon => Settings.SkinnedMeshIcon;
 }
 
 public enum ESkeletonShape
