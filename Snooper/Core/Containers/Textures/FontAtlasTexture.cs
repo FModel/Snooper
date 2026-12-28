@@ -40,8 +40,7 @@ public class FontAtlasTexture : Texture2D
         _typeface = SKTypeface.FromFamilyName(fontFamily, bold ? SKFontStyle.Bold : SKFontStyle.Normal);
 
         using var paint = new SKPaint();
-        paint.Typeface = _typeface;
-        paint.TextSize = fontSize;
+        using var font = new SKFont(_typeface, fontSize) { Edging = SKFontEdging.Antialias };
         paint.IsAntialias = true;
         paint.Color = SKColors.White;
         paint.Style = SKPaintStyle.Fill;
@@ -51,8 +50,7 @@ public class FontAtlasTexture : Texture2D
         float maxHeight = 0;
         foreach (var c in chars)
         {
-            var bounds = new SKRect();
-            var advance = paint.MeasureText(c.ToString(), ref bounds);
+            var advance = font.MeasureText(c.ToString(), out var bounds, paint);
             _charInfos.Add((c, bounds, advance));
             maxHeight = Math.Max(maxHeight, bounds.Height);
         }
@@ -98,15 +96,14 @@ public class FontAtlasTexture : Texture2D
             };
         }
 
-        FontSize = paint.TextSize;
+        FontSize = fontSize;
         LineHeight = maxHeight;
     }
 
     public override void Generate()
     {
         using var paint = new SKPaint();
-        paint.Typeface = _typeface;
-        paint.TextSize = FontSize;
+        using var font = new SKFont(_typeface, FontSize) { Edging = SKFontEdging.Antialias };
         paint.IsAntialias = true;
         paint.Color = SKColors.White;
         paint.Style = SKPaintStyle.Fill;
@@ -125,7 +122,7 @@ public class FontAtlasTexture : Texture2D
             var x = col * _cellWidth + _padding - bounds.Left;
             var y = row * _cellHeight + _padding - bounds.Top;
 
-            canvas.DrawText(c.ToString(), x, y, paint);
+            canvas.DrawText(c.ToString(), x, y, SKTextAlign.Left, font, paint);
         }
 
         canvas.Flush();

@@ -42,9 +42,10 @@ public sealed class ImGuiIcons
 
         using var fontData = SKData.CreateCopy(bytes);
         using var typeface = SKTypeface.FromData(fontData, 0) ?? throw new InvalidDataException($"Unable to read bundled font '{name}'.");
+        using var font = new SKFont(typeface);
         foreach (var (glyph, (resourceName, _)) in _icons)
         {
-            if (typeface.GetGlyph(glyph) != 0)
+            if (font.GetGlyph(glyph) != 0)
                 throw new InvalidDataException($"Icon resource '{resourceName}' uses U+{glyph:X4}, already present in '{name}'.");
         }
     }
