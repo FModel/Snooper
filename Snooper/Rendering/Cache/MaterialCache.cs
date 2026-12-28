@@ -90,7 +90,12 @@ public static class MaterialCache
 
     // an embedded material loads through the package that is already loaded, by path it would parse that package and everything it imports again
     internal static MaterialNode? GetNode(FSoftObjectPath path, IFileProvider provider, FPackageIndex? embedded = null)
-        => GetNode(path.ToString(), () => embedded?.Load<UUnrealMaterial>() ?? path.Load<UUnrealMaterial>(provider));
+        => GetNode(path.ToString(), () =>
+        {
+            if (embedded?.Load<UUnrealMaterial>() is { } material) return material;
+            return path.TryLoad<UUnrealMaterial>(provider, out var fallback) ? fallback : null;
+        });
+
     public static MaterialNode? GetNode(string path, Func<UUnrealMaterial?> load)
     {
         var newLazy = new Lazy<MaterialNode?>(() => load() is { } material ? new MaterialNode(material) : null, LazyThreadSafetyMode.ExecutionAndPublication);
