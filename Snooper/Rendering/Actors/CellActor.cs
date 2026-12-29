@@ -57,7 +57,7 @@ public class CellActor : StreamableActor
         }
     }
 
-    public CellActor(FSoftObjectPath worldAsset, UWorld world, bool isPersistent = false, Transform? transform = null) : base(world, isPersistent)
+    public CellActor(FSoftObjectPath worldAsset, bool isPersistent = false, Transform? transform = null) : base(worldAsset.AssetPathName.Text.SubstringAfterLast('.'), isPersistent)
     {
         Components.Add(new SpatialComponent(transform, "CellRoot"));
         DataLayers = [];

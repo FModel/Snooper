@@ -159,9 +159,9 @@ public class WorldActor : Actor
                 Process(cell.LevelStreaming); // UWorldPartitionLevelStreamingDynamic
                 break;
             }
-            case ULevelStreaming { WorldAsset: { } worldAsset } streaming when worldAsset.TryLoad<UWorld>(out var world):
+            case ULevelStreaming { WorldAsset: { } worldAsset } streaming:
             {
-                Children.Add(new CellActor(worldAsset, world, streaming is ULevelStreamingAlwaysLoaded or ULevelStreamingPersistent, streaming.LevelTransform));
+                Children.Add(new CellActor(worldAsset, streaming is ULevelStreamingAlwaysLoaded or ULevelStreamingPersistent, streaming.LevelTransform));
                 break;
             }
         }

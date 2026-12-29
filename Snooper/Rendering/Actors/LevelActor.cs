@@ -2,7 +2,6 @@
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Actor;
-using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Objects.UObject;
 using Snooper.Rendering.Components.Mesh;
 using Snooper.Rendering.Components.Transforms;
@@ -52,8 +51,7 @@ public class LevelActor : UnrealActor
 
         foreach (var additionalWorld in _additionalWorlds ?? [])
         {
-            if (!additionalWorld.TryLoad<UWorld>(out var w)) continue;
-            Children.Add(new CellActor(additionalWorld, w, true)); // after the root, which it hangs off
+            Children.Add(new CellActor(additionalWorld, true)); // after the root, which it hangs off
         }
         _additionalWorlds = null;
     }
