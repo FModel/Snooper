@@ -27,7 +27,7 @@ Snooper targets .NET 10 and requires a GPU with OpenGL 4.6 and bindless texture 
 <table>
   <tr>
     <td width="50%"><img alt="Stray in Snooper" src="https://github.com/user-attachments/assets/682d5d59-8f0f-4f94-89d3-662ffdcd344e" /></td>
-    <td width="50%"><img alt="MultiVersus in Snooper" src="https://github.com/user-attachments/assets/4005737c-f463-4a59-9c6c-d6c00d2ed019" /></td>
+    <td width="50%"><img alt="DEADLINE DELIVERY in Snooper" src="https://github.com/user-attachments/assets/3f2ac3ea-8ced-4638-b207-22aab5691256" /></td>
   </tr>
   <tr>
     <td width="50%"><img alt="Fortnite in Snooper" src="https://github.com/user-attachments/assets/0ea411e2-f542-4865-b807-bfcf315a4d05" /></td>
