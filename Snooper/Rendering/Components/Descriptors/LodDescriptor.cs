@@ -4,7 +4,7 @@ using ImGuiNET;
 using Snooper.Rendering.Primitives;
 using Snooper.UI;
 using System.Numerics;
-using CUE4Parse_Conversion.Dto;
+using CUE4Parse_Conversion.Dto.Meshes;
 
 namespace Snooper.Rendering.Components.Descriptors;
 
